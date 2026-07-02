@@ -60,6 +60,7 @@ inline void set_occurrence_limit(std::size_t) {}
 inline void set_slowest_limit(std::size_t) {}
 inline void set_warning(bool) {}
 inline void flush() {}
+inline void watch_end() {}
 
 #else
 
@@ -143,6 +144,7 @@ struct active_watch {
   std::vector<std::size_t> children;
   bool has_parent = false;
   std::size_t depth = 0;
+  bool ended = false;
 };
 
 struct state {
@@ -239,6 +241,10 @@ inline std::string paint(const char* code, const std::string& s) {
 
 inline std::string tag_watch() {
   return paint("\033[36m", "[watch]");
+}
+
+inline std::string tag_watch_end() {
+  return paint("\033[36m", "[watch-end]");
 }
 
 inline std::string tag_lap() {
@@ -473,10 +479,10 @@ inline void print_watch_context(const active_watch& active) {
 
 inline void print_immediate_watch_end(const watch_record& rec) {
   const options& opt = get_state().opt;
-  if (opt.output_mode != IMMEDIATE || !opt.show_watch_events) return;
+  if (opt.output_mode == BUFFERED || !opt.show_watch_events) return;
 
   std::cerr << std::string(rec.depth * 2, ' ')
-            << tag_watch() << ' '
+            << tag_watch_end() << ' '
             << make_watch_name(rec.label, rec.occurrence)
             << " end " << format_duration(rec.total) << '\n';
 }
@@ -766,6 +772,49 @@ inline void lap(lap_spec spec, const char* file, int line) {
   print_immediate_lap(rec);
 }
 
+inline void finish_watch(active_watch& active, time_point now) {
+  if (active.ended) return;
+  active.ended = true;
+
+  state& s = get_state();
+  if (!s.stack.empty() && s.stack.back() == &active) {
+    s.stack.pop_back();
+  } else {
+    auto it = std::find(s.stack.begin(), s.stack.end(), &active);
+    if (it != s.stack.end()) {
+      s.stack.erase(it);
+      warn("watch stack was not unwound in LIFO order");
+    }
+  }
+
+  watch_record rec;
+  rec.label = active.label;
+  rec.occurrence = active.occurrence;
+  rec.total = std::chrono::duration_cast<duration>(now - active.start);
+  rec.loc = active.loc;
+  rec.laps = std::move(active.laps);
+  rec.children = std::move(active.children);
+  rec.has_parent = active.has_parent;
+  rec.depth = active.depth;
+  add_scope_stat(rec);
+  print_immediate_watch_end(rec);
+  const std::size_t record_index = s.records.size();
+  s.records.push_back(std::move(rec));
+  if (active.has_parent && !s.stack.empty()) {
+    s.stack.back()->children.push_back(record_index);
+  }
+}
+
+inline void watch_end(const char* file, int line) {
+  state& s = get_state();
+  if (s.stack.empty()) {
+    warn("watch_end() called without active watch at " + location_text(location{file, line}));
+    return;
+  }
+
+  finish_watch(*s.stack.back(), clock::now());
+}
+
 class scope_timer {
  public:
   scope_timer(std::string label, const char* file, int line) : active_() {
@@ -786,34 +835,7 @@ class scope_timer {
   scope_timer& operator=(const scope_timer&) = delete;
 
   ~scope_timer() {
-    state& s = get_state();
-    const time_point now = clock::now();
-    if (!s.stack.empty() && s.stack.back() == &active_) {
-      s.stack.pop_back();
-    } else {
-      auto it = std::find(s.stack.begin(), s.stack.end(), &active_);
-      if (it != s.stack.end()) {
-        s.stack.erase(it);
-        warn("watch stack was not unwound in LIFO order");
-      }
-    }
-
-    watch_record rec;
-    rec.label = active_.label;
-    rec.occurrence = active_.occurrence;
-    rec.total = std::chrono::duration_cast<duration>(now - active_.start);
-    rec.loc = active_.loc;
-    rec.laps = std::move(active_.laps);
-    rec.children = std::move(active_.children);
-    rec.has_parent = active_.has_parent;
-    rec.depth = active_.depth;
-    add_scope_stat(rec);
-    print_immediate_watch_end(rec);
-    const std::size_t record_index = s.records.size();
-    s.records.push_back(std::move(rec));
-    if (active_.has_parent && !s.stack.empty()) {
-      s.stack.back()->children.push_back(record_index);
-    }
+    finish_watch(active_, clock::now());
   }
 
  private:
@@ -932,6 +954,7 @@ inline void atexit_flush() {
 #define wlap(...) ((void)0)
 #define wreport(...) ((void)0)
 #define wreset() ((void)0)
+#define watch_end() ((void)0)
 #else
 #define CPP_WATCH_CONCAT_INNER(a, b) a##b
 #define CPP_WATCH_CONCAT(a, b) CPP_WATCH_CONCAT_INNER(a, b)
@@ -948,6 +971,7 @@ inline void atexit_flush() {
       ::cpp_watch::internal::lap_label_resolver(__FILE__, __LINE__)(__VA_ARGS__), __FILE__, __LINE__)
 #define wreport(...) ::cpp_watch::internal::report_resolver()(__VA_ARGS__)
 #define wreset() ::cpp_watch::reset()
+#define watch_end() ::cpp_watch::internal::watch_end(__FILE__, __LINE__)
 #endif
 
 #endif  // CPP_WATCH_HPP

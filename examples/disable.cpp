@@ -21,5 +21,7 @@ int main() {
   wreport();
   wreport(make_label());
 
+  watch_end();
+
   assert(calls == 0);
 }

@@ -62,7 +62,7 @@ test "$watch_lines" -eq 2
 compile test_large_format tests/test_large_format.cpp
 "$BUILD_DIR/test_large_format.out" 2>"$BUILD_DIR/large-format.txt"
 require_pattern '^  \[lap\] sort +\+12718\.289 ms  \(at +12909\.632 ms\)  examples/basic\.cpp:19$' "$BUILD_DIR/large-format.txt"
-require_pattern '^\[watch\] solve #1 end 13243\.079 ms$' "$BUILD_DIR/large-format.txt"
+require_pattern '^\[watch-end\] solve #1 end 13243\.079 ms$' "$BUILD_DIR/large-format.txt"
 require_pattern '^  ├─ sort +12718\.289 ms \( +96\.0%\) +12909\.632 ms +examples/basic\.cpp:19$' "$BUILD_DIR/large-format.txt"
 require_pattern '^  └─ \(rest\) ' "$BUILD_DIR/large-format.txt"
 if grep -E '\+ +[0-9]' "$BUILD_DIR/large-format.txt" >/dev/null; then
@@ -88,10 +88,25 @@ test "$percent_close_columns" -eq 1
 compile test_watch_events tests/test_watch_events.cpp
 "$BUILD_DIR/test_watch_events.out" 2>"$BUILD_DIR/watch-events.txt"
 require_pattern '^  \[lap\] still-visible +\+' "$BUILD_DIR/watch-events.txt"
-if grep -E '^\[watch\]' "$BUILD_DIR/watch-events.txt" >/dev/null; then
+if grep -E '^\[watch' "$BUILD_DIR/watch-events.txt" >/dev/null; then
   printf 'set_show_watch_events(false) did not suppress watch events\n' >&2
   exit 1
 fi
+
+compile test_watch_end tests/test_watch_end.cpp
+"$BUILD_DIR/test_watch_end.out" 2>"$BUILD_DIR/watch-end.txt"
+require_pattern '^\[watch\] setup #1  tests/test_watch_end\.cpp:7$' "$BUILD_DIR/watch-end.txt"
+require_pattern '^  \[lap\] init +\+' "$BUILD_DIR/watch-end.txt"
+watch_end_count=$(grep -c '^\[watch-end\] setup #1 end ' "$BUILD_DIR/watch-end.txt")
+test "$watch_end_count" -eq 1
+require_line 'wlap("after-end") called without active watch' "$BUILD_DIR/watch-end.txt"
+require_pattern '^\[watch\] setup #1  [^ ]+ ms  tests/test_watch_end\.cpp:7$' "$BUILD_DIR/watch-end.txt"
+if grep -E '^  [├└]─ after-end ' "$BUILD_DIR/watch-end.txt" >/dev/null; then
+  printf 'wlap after explicit watch_end was recorded\n' >&2
+  exit 1
+fi
+setup_count=$(awk '$1 == "setup" { print $2 }' "$BUILD_DIR/watch-end.txt" | tail -n 1)
+test "$setup_count" -eq 1
 
 compile test_empty_headers tests/test_empty_headers.cpp
 "$BUILD_DIR/test_empty_headers.out" 2>"$BUILD_DIR/empty-headers.txt"
@@ -115,10 +130,8 @@ require_pattern '^  └─ \[watch\] inner #1 ' "$BUILD_DIR/nested.txt"
 require_pattern '^       ├─ inner-a ' "$BUILD_DIR/nested.txt"
 require_pattern '^\[watch\] outer #1  ' "$BUILD_DIR/nested.txt"
 require_pattern '^  \[watch\] inner #1  ' "$BUILD_DIR/nested.txt"
-if grep -E '\[watch\].* end ' "$BUILD_DIR/nested.txt" >/dev/null; then
-  printf 'BOTH mode unexpectedly printed a watch end event\n' >&2
-  exit 1
-fi
+require_pattern '^\[watch-end\] outer #1 end [^ ]+ ms$' "$BUILD_DIR/nested.txt"
+require_pattern '^  \[watch-end\] inner #1 end [^ ]+ ms$' "$BUILD_DIR/nested.txt"
 require_line "cpp-watch occurrences: outer" "$BUILD_DIR/nested.txt"
 require_line "cpp-watch occurrences: inner" "$BUILD_DIR/nested.txt"
 report_header_count=$(grep -c '^--- cpp-watch report ---$' "$BUILD_DIR/nested.txt")
@@ -195,29 +208,27 @@ require_line "--- cpp-watch timeline ---" "$BUILD_DIR/example-basic.stderr"
 require_pattern '^  ├─ .+examples/basic\.cpp:16$' "$BUILD_DIR/example-basic.stderr"
 require_pattern '^  └─ \(rest\) ' "$BUILD_DIR/example-basic.stderr"
 require_pattern '^\[watch\] solve #1  examples/basic\.cpp:10$' "$BUILD_DIR/example-basic.stderr"
-if grep -E '^  \[lap\].*solve #1|\[watch\].* end ' "$BUILD_DIR/example-basic.stderr" >/dev/null; then
-  printf 'immediate output repeated context or printed end events\n' >&2
+require_pattern '^\[watch-end\] solve #1 end [^ ]+ ms$' "$BUILD_DIR/example-basic.stderr"
+if grep -E '^  \[lap\].*solve #1' "$BUILD_DIR/example-basic.stderr" >/dev/null; then
+  printf 'immediate output repeated context\n' >&2
   exit 1
 fi
 
 require_pattern '^  \[lap\] work ' "$BUILD_DIR/example-modes.stderr"
 require_pattern '^\[watch\] immediate #1  ' "$BUILD_DIR/example-modes.stderr"
-require_pattern '^\[watch\] immediate #1 end [^ ]+ ms$' "$BUILD_DIR/example-modes.stderr"
+require_pattern '^\[watch-end\] immediate #1 end [^ ]+ ms$' "$BUILD_DIR/example-modes.stderr"
 if grep -E '^\[watch\] immediate #1  [^ ]+ ' "$BUILD_DIR/example-modes.stderr" >/dev/null; then
   printf 'IMMEDIATE mode unexpectedly printed a watch block\n' >&2
   exit 1
 fi
-if grep -E '^\[lap\].*buffered #1|^\[watch\] buffered #1  examples/' "$BUILD_DIR/example-modes.stderr" >/dev/null; then
+if grep -E '^\[lap\].*buffered #1|^\[watch\] buffered #1  examples/|^\[watch-end\] buffered #1 end ' "$BUILD_DIR/example-modes.stderr" >/dev/null; then
   printf 'BUFFERED mode unexpectedly printed immediate output\n' >&2
   exit 1
 fi
 require_pattern '^\[watch\] buffered #1  [^ ]+ ms  examples/modes\.cpp:29$' "$BUILD_DIR/example-modes.stderr"
 require_pattern '^\[watch\] both #1  examples/modes\.cpp:42$' "$BUILD_DIR/example-modes.stderr"
 require_pattern '^\[watch\] both #1  [^ ]+ ms  examples/modes\.cpp:42$' "$BUILD_DIR/example-modes.stderr"
-if grep -E '^\[watch\] both #1 end ' "$BUILD_DIR/example-modes.stderr" >/dev/null; then
-  printf 'BOTH mode unexpectedly printed a watch end event\n' >&2
-  exit 1
-fi
+require_pattern '^\[watch-end\] both #1 end [^ ]+ ms$' "$BUILD_DIR/example-modes.stderr"
 test ! -s "$BUILD_DIR/example-disable.stdout"
 test ! -s "$BUILD_DIR/example-disable.stderr"
 

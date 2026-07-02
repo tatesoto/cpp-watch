@@ -18,5 +18,6 @@ int main() {
   labeled_forms();
   wreport();
   wreport("label");
+  watch_end();
   wreset();
 }

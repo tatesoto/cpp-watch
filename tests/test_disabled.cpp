@@ -21,6 +21,7 @@ void test_disabled() {
   wreport();
   wreport(make_label());
 
+  watch_end();
   wreset();
 
   assert(calls == 0);

@@ -24,6 +24,13 @@ void solve() {
 }
 
 int main() {
+  watch("setup");
+  std::vector<std::uint64_t> seeds(10000);
+  std::iota(seeds.begin(), seeds.end(), std::uint64_t{1});
+  sink = std::accumulate(seeds.begin(), seeds.end(), std::uint64_t{0});
+  wlap("precompute");
+  watch_end();
+
   int T = 5;
   while (T--) solve();
 
